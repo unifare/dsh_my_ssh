@@ -1,0 +1,3 @@
+- insert:
+    - id: ssh
+      name: '@local/dsh-ssh'

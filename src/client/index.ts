@@ -1,0 +1,104 @@
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+// Registers ctx.locale on ClientContext.
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+// Registers ctx.configForms on ClientContext.
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+// Registers ctx.slots on ClientContext.
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+// Registers LocaleNamespaceMap on ClientContext.
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import { SshApi } from './api.ts'
+import { en, zh, type SshKey } from './locales.ts'
+import { registerSshPanel } from './native-panel.tsx'
+import { registerSshSessionActivity } from './session-activity.tsx'
+import { PanelController, SSH_PANEL_ID } from './panel/controller.ts'
+import type { TerminalFontSource } from './panel/helpers.ts'
+import { setRuntimeTranslate } from './panel/helpers.ts'
+import { bindSettingsReader } from './settings-binding.ts'
+
+const NS = 'dsh-ssh'
+
+/** Settings namespace mapped to this plugin's owning profile entry. */
+const SETTINGS_NS = 'dsh-ssh'
+
+interface SshClientSettings {
+  /** Empty or undefined defers to the terminal CSS font chain. */
+  terminalFontFamily?: string
+}
+
+/** Identifies this plugin's field on the shared settings surface. */
+const TERMINAL_FONT_FIELD = 'terminalFontFamily' satisfies keyof SshClientSettings
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap {
+    'dsh-ssh': SshKey
+  }
+}
+
+export const inject = ['slots', 'locale', 'configForms', 'layout', 'sessions']
+
+export type { PanelControllerSnapshot } from './panel/controller.ts'
+export type { SshPanelProps } from './panel/SshPanel.tsx'
+export type { HostsTabProps } from './panel/HostsTab.tsx'
+export type { HostFormDialogProps } from './panel/HostFormDialog.tsx'
+export type { TerminalTabProps } from './panel/TerminalTab.tsx'
+export type { TransferTabProps } from './panel/TransferTab.tsx'
+export type { TunnelsTabProps } from './panel/TunnelsTab.tsx'
+export type { ClusterTabProps } from './panel/ClusterTab.tsx'
+export type { SshKey } from './locales.ts'
+
+export function apply(ctx: ClientContext): void {
+  ctx.effect(() => {
+    try {
+      return ctx.locale.register(NS, { zh, en })
+    } catch {
+      return () => {}
+    }
+  }, 'dsh-ssh: dictionaries')
+
+  // Read the active locale at call time so module-level translations follow language changes.
+  try { setRuntimeTranslate(ctx.locale.bind(NS)) } catch { /* locale missing: document-language fallback stays */ }
+
+  // Re-apply live settings without remounting routes, tools, or browser surfaces.
+  const settings = bindSettingsReader<SshClientSettings>(ctx, SETTINGS_NS, TERMINAL_FONT_FIELD)
+  const terminalFont: TerminalFontSource = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' ? snapshot.value?.terminalFontFamily : undefined
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  ctx.effect(() => () => { settings.dispose() }, 'dsh-ssh: settings binding')
+
+  // Resolve the layout face lazily: selection before the service mounts must land once it does.
+  const controller = new PanelController({
+    panel: {
+      select: panelId => {
+        const layout = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { selectPanel?: (id: string | null) => void } | undefined
+        layout?.selectPanel?.(panelId)
+      },
+    },
+  })
+  const api = new SshApi()
+  const disposers: Array<() => void> = []
+  try {
+    disposers.push(registerSshPanel(ctx, controller, api, terminalFont))
+    disposers.push(registerSshSessionActivity(ctx, controller))
+    // Reconcile shell panel selection so the controller follows another panel row.
+    const layoutFace = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
+    if (layoutFace?.panelInfo !== undefined) {
+      const sync = (): void => {
+        const active = layoutFace.panelInfo!.getSnapshot().activePanelId
+        controller.syncPanelSelection(active === SSH_PANEL_ID ? SSH_PANEL_ID : null)
+      }
+      sync()
+      disposers.push(layoutFace.panelInfo.subscribe(sync))
+    }
+  } catch (error) {
+    // A registration failure degrades this panel without taking down GUI boot.
+    console.warn('[dsh-ssh] panel registration failed:', error)
+  }
+  ctx.effect(() => () => {
+    for (const dispose of disposers.splice(0)) dispose()
+  }, 'dsh-ssh: ui mounts')
+}
