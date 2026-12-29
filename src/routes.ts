@@ -15,10 +15,21 @@ import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import { TerminalSessionRegistry } from './engine/terminal-sessions.ts'
 import { formatHostKey } from './known-hosts.ts'
+import { buildBackup, importBackup, previewBackup, renderSshConfig } from './backup.ts'
+import { buildAuthorizedKeysDeployCommand, generateOpenSshEd25519KeyPair } from './key-gen.ts'
 import { readJsonBody, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
 import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
-import { SSH_API, type HostPayload, type SshKeyPayload, type TerminalServerFrame } from './protocol.ts'
+import {
+  SSH_API,
+  type BackupConflictStrategy,
+  type BackupExportOptions,
+  type HostPayload,
+  type KeyGenerateDeployPayload,
+  type KeyGenerateDeployResult,
+  type SshKeyPayload,
+  type TerminalServerFrame,
+} from './protocol.ts'
 import type { HostStore } from './store.ts'
 
 /** Upload and download bodies are staged to disk around SFTP transfers. */
@@ -613,6 +624,166 @@ export function makeRoutes(deps: SshRoutesDeps): {
           }
         } finally {
           await unlink(tmp).catch(() => undefined)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.backupExport,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        res.setHeader('Cache-Control', 'no-store')
+        try {
+          const body = (await readJsonBody(req)) as BackupExportOptions
+          if (body.format === 'ssh-config') {
+            const text = renderSshConfig(store.list())
+            res.writeHead(200, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Disposition': 'attachment; filename="ssh-config"',
+              'Cache-Control': 'no-store',
+            })
+            res.end(text)
+            return
+          }
+          const backup = buildBackup(store, engine.knownHosts, body)
+          const stamp = new Date().toISOString().slice(0, 10)
+          const suffix = backup.encrypted ? 'encrypted' : 'meta'
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="dsh-ssh-backup-${suffix}-${stamp}.dshssh.json"`,
+            'Cache-Control': 'no-store',
+          })
+          res.end(JSON.stringify(backup, null, 2))
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.backupPreview,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        res.setHeader('Cache-Control', 'no-store')
+        try {
+          const body = (await readJsonBody(req, { maxBytes: 5 * 1024 * 1024 })) as { backup?: unknown; passphrase?: string } | null
+          if (!body || body.backup === undefined) {
+            writeJson(res, 400, { error: 'backup payload is required' })
+            return
+          }
+          const preview = previewBackup(store, engine.knownHosts, body.backup, body.passphrase)
+          writeJson(res, 200, preview)
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.backupImport,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        res.setHeader('Cache-Control', 'no-store')
+        try {
+          const body = (await readJsonBody(req, { maxBytes: 5 * 1024 * 1024 })) as {
+            backup?: unknown
+            passphrase?: string
+            strategy?: BackupConflictStrategy
+            overwriteKnownHosts?: boolean
+          } | null
+          if (!body || body.backup === undefined) {
+            writeJson(res, 400, { error: 'backup payload is required' })
+            return
+          }
+          const result = importBackup(store, engine.knownHosts, body.backup, {
+            passphrase: body.passphrase,
+            strategy: body.strategy,
+            overwriteKnownHosts: body.overwriteKnownHosts,
+          })
+          // Drop pooled connections & tunnels for overwritten hosts so fresh credentials apply immediately.
+          for (const alias of result.affectedAliases) {
+            engine.dropAlias(alias)
+          }
+          writeJson(res, 200, result)
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.keyGenerateDeploy,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        res.setHeader('Cache-Control', 'no-store')
+        try {
+          const body = (await readJsonBody(req)) as KeyGenerateDeployPayload
+          const alias = typeof body.alias === 'string' ? body.alias.trim() : ''
+          if (!alias) {
+            writeJson(res, 400, { error: 'host alias is required' })
+            return
+          }
+          const host = store.find(alias)
+          if (!host) {
+            writeJson(res, 404, { error: `host '${alias}' not found` })
+            return
+          }
+          const dateTag = new Date().toISOString().slice(0, 10)
+          const comment = (typeof body.comment === 'string' && body.comment.trim() !== '')
+            ? body.comment.trim()
+            : `dsh-ssh-${alias}-${dateTag}`
+          const keyName = (typeof body.name === 'string' && body.name.trim() !== '')
+            ? body.name.trim()
+            : `${alias}-ed25519-${dateTag}`
+
+          // 1. Generate OpenSSH Ed25519 keypair in memory.
+          const pair = generateOpenSshEd25519KeyPair(comment)
+
+          // 2. Deploy public key to target host safely (idempotent, 0700/0600).
+          const cmd = buildAuthorizedKeysDeployCommand(pair.publicKey)
+          const execRes = await engine.exec(alias, cmd, 30_000)
+          if (!execRes.success) {
+            const detail = execRes.stderr.trim() || execRes.stdout.trim() || `exit code ${execRes.exitCode ?? 'unknown'}`
+            writeJson(res, 502, { error: `failed to deploy public key to ${alias}: ${detail}` })
+            return
+          }
+          const alreadyAuthorized = execRes.stdout.includes('ALREADY_PRESENT')
+
+          // 3. Store private key encrypted in local KeyringSecretVault as a managed inline key.
+          const savedKey = store.createKey({
+            name: keyName,
+            source: 'inline',
+            privateKey: pair.privateKey,
+            note: `Auto-generated & deployed to ${alias} (${pair.fingerprint})`,
+          })
+
+          // 4. Optionally switch the host to use this newly deployed key.
+          let switchedHostAuth = false
+          if (body.switchHostAuth !== false) {
+            const resolved = store.resolveManagedKey({
+              managedKeyId: savedKey.id,
+              auth: { kind: 'key' as const },
+            })
+            store.update(alias, resolved)
+            engine.dropAlias(alias)
+            switchedHostAuth = true
+          }
+
+          const filename = `${alias.replace(/[^a-zA-Z0-9._-]/g, '_')}_id_ed25519`
+          const response: KeyGenerateDeployResult = {
+            ok: true,
+            key: savedKey,
+            alias,
+            publicKey: pair.publicKey,
+            fingerprint: pair.fingerprint,
+            privateKey: pair.privateKey,
+            filename,
+            switchedHostAuth,
+            alreadyAuthorized,
+          }
+          writeJson(res, 200, response)
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
         }
       },
     },

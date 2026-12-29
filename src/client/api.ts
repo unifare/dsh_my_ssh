@@ -1,9 +1,15 @@
 import {
   SSH_API,
+  type BackupConflictStrategy,
+  type BackupExportOptions,
+  type BackupImportResult,
+  type BackupPreviewResult,
   type ClusterResult,
   type ExecResult,
   type HostPayload,
   type ImportResult,
+  type KeyGenerateDeployPayload,
+  type KeyGenerateDeployResult,
   type KnownHostEntry,
   type RemoteDirEntry,
   type SshKeyPayload,
@@ -256,6 +262,59 @@ export class SshApi {
     const response = await fetch(SSH_API.knownHosts)
     const body = await readJson<{ knownHosts: KnownHostEntry[] }>(response)
     return body.knownHosts
+  }
+
+  async generateAndDeployKey(payload: KeyGenerateDeployPayload): Promise<KeyGenerateDeployResult> {
+    const response = await fetch(SSH_API.keyGenerateDeploy, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    return readJson<KeyGenerateDeployResult>(response)
+  }
+
+  async exportBackup(options: BackupExportOptions): Promise<{ blob: Blob; filename: string }> {
+    const response = await fetch(SSH_API.backupExport, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(options),
+    })
+    if (!response.ok) {
+      let msg = `HTTP ${response.status}`
+      try {
+        const body = await response.json() as { error?: unknown }
+        if (typeof body?.error === 'string') msg = body.error
+      } catch { /* ignore */ }
+      throw new SshApiError(msg)
+    }
+    const disposition = response.headers.get('content-disposition') ?? ''
+    const match = /filename="([^"]+)"/.exec(disposition)
+    const fallback = options.format === 'ssh-config' ? 'ssh-config' : 'dsh-ssh-backup.dshssh.json'
+    return {
+      blob: await response.blob(),
+      filename: match?.[1] ?? fallback,
+    }
+  }
+
+  async previewBackup(backup: unknown, passphrase?: string): Promise<BackupPreviewResult> {
+    const response = await fetch(SSH_API.backupPreview, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ backup, passphrase }),
+    })
+    return readJson<BackupPreviewResult>(response)
+  }
+
+  async importBackup(
+    backup: unknown,
+    options: { passphrase?: string; strategy?: BackupConflictStrategy; overwriteKnownHosts?: boolean },
+  ): Promise<BackupImportResult> {
+    const response = await fetch(SSH_API.backupImport, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ backup, ...options }),
+    })
+    return readJson<BackupImportResult>(response)
   }
 
   async approveKnownHost(hostKey: string, fingerprint?: string): Promise<KnownHostEntry> {

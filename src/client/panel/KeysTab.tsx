@@ -1,7 +1,7 @@
 /** Register local key paths or import private-key bodies without ever echoing stored key material, and manage trusted SSH host keys. */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
-import type { KnownHostEntry, SshKeyPayload, SshKeySummary } from '../../protocol.ts'
+import type { KeyGenerateDeployResult, KnownHostEntry, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from '../../protocol.ts'
 import { HelpHint } from '../HelpHint.tsx'
 import { errorMessage, ModalFormFooter, tt } from './helpers.ts'
 import css from './panel.module.css'
@@ -240,6 +240,136 @@ function sourceLabel(source: KnownHostEntry['source']): string {
   return tt('knownHosts.source.ssh_known_hosts')
 }
 
+function GenerateDeployDialog(props: {
+  api: SshApi
+  onClose: () => void
+  onDeployed: () => void
+}) {
+  const { api, onClose, onDeployed } = props
+  const [hosts, setHosts] = useState<SshPanelHostSummary[]>([])
+  const [alias, setAlias] = useState('')
+  const [name, setName] = useState('')
+  const [comment, setComment] = useState('')
+  const [switchHostAuth, setSwitchHostAuth] = useState(true)
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<KeyGenerateDeployResult | null>(null)
+  const [downloaded, setDownloaded] = useState(false)
+
+  useEffect(() => {
+    void api.listHosts().then(list => {
+      setHosts(list)
+      if (list.length > 0 && alias === '') setAlias(list[0]!.alias)
+    }).catch(cause => { setError(errorMessage(cause)) })
+  }, [api])
+
+  const closeAndWipe = (): void => {
+    setResult(null)
+    if (result !== null) onDeployed()
+    onClose()
+  }
+
+  const submit = async (): Promise<void> => {
+    if (!alias) return
+    setRunning(true)
+    setError(null)
+    try {
+      const res = await api.generateAndDeployKey({
+        alias,
+        name: name.trim() || undefined,
+        comment: comment.trim() || undefined,
+        switchHostAuth,
+      })
+      setResult(res)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const downloadOnce = (): void => {
+    if (!result || downloaded) return
+    const blob = new Blob([result.privateKey], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = result.filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+    setDownloaded(true)
+  }
+
+  return (
+    <div className={css.modalBackdrop} onClick={result === null ? onClose : undefined}>
+      <div className={css.modal} role="dialog" aria-modal="true" aria-label={tt('keyDeploy.title')} onClick={e => { e.stopPropagation() }}>
+        <h3 className={css.modalTitle}>{result === null ? tt('keyDeploy.title') : tt('keyDeploy.successTitle')}</h3>
+        {result === null ? (
+          <>
+            {hosts.length === 0 ? (
+              <div className={css.empty}>{tt('keyDeploy.noHosts')}</div>
+            ) : (
+              <>
+                <label className={css.field}>
+                  <span className={css.fieldLabel}>{tt('keyDeploy.host')}</span>
+                  <select className={css.input} value={alias} onChange={e => { setAlias(e.target.value) }}>
+                    {hosts.map(h => (
+                      <option key={h.alias} value={h.alias}>{h.alias} ({h.user}@{h.host}:{h.port})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={css.field}>
+                  <span className={css.fieldLabel}>{tt('keyDeploy.name')}</span>
+                  <input className={css.input} value={name} onChange={e => { setName(e.target.value) }} />
+                </label>
+                <label className={css.field}>
+                  <span className={css.fieldLabel}>{tt('keyDeploy.comment')}</span>
+                  <input className={css.input} value={comment} onChange={e => { setComment(e.target.value) }} />
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                  <input type="checkbox" checked={switchHostAuth} onChange={e => { setSwitchHostAuth(e.target.checked) }} />
+                  {tt('keyDeploy.switchAuth')}
+                </label>
+              </>
+            )}
+            {error !== null && <div className={css.formError}>{error}</div>}
+            <ModalFormFooter saving={running} onClose={onClose} onSave={submit} />
+          </>
+        ) : (
+          <>
+            <div className={css.banner} data-tone="warn">{tt('keyDeploy.onceWarning')}</div>
+            {result.alreadyAuthorized && <div className={css.banner}>{tt('keyDeploy.alreadyAuthorized')}</div>}
+            {result.switchedHostAuth && <div className={css.banner} data-tone="ok">{tt('keyDeploy.switchedAuth')}</div>}
+            <div className={css.field}>
+              <span className={css.fieldLabel}>{tt('keyDeploy.fingerprint')}</span>
+              <code className={css.mono} style={{ fontSize: 12 }}>{result.fingerprint}</code>
+            </div>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{tt('keyDeploy.publicKey')}</span>
+              <textarea className={css.input} rows={2} readOnly value={result.publicKey} />
+            </label>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{tt('keyDeploy.privateKeyOnce')}</span>
+              <textarea className={`${css.input} ${css.mono}`} rows={7} readOnly value={result.privateKey} style={{ fontSize: 11.5 }} />
+            </label>
+            <div className={css.toolbar}>
+              <button type="button" className={css.primaryButton} disabled={downloaded} onClick={downloadOnce}>
+                {downloaded ? tt('keyDeploy.downloaded') : tt('keyDeploy.downloadOnce')}
+              </button>
+              <div className={css.toolbarSpacer} />
+              <button type="button" className={css.ghostButton} onClick={closeAndWipe}>
+                {tt('keyDeploy.doneClose')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function KeysTab({ api, confirmAction }: KeysTabProps) {
   const ask = confirmAction ?? ((message: string): boolean => window.confirm(message))
   const [keys, setKeys] = useState<SshKeySummary[] | null>(null)
@@ -248,6 +378,7 @@ export function KeysTab({ api, confirmAction }: KeysTabProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [dialog, setDialog] = useState<KeyDialog | null>(null)
   const [trustDialogOpen, setTrustDialogOpen] = useState(false)
+  const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
@@ -305,6 +436,7 @@ export function KeysTab({ api, confirmAction }: KeysTabProps) {
     <div className={css.tabBody}>
       <div className={css.toolbar}>
         <div className={css.toolbarSpacer} />
+        <button type="button" className={css.ghostButton} onClick={() => { setDeployDialogOpen(true) }}>{tt('keyDeploy.button')}</button>
         <button type="button" className={css.primaryButton} onClick={() => { setDialog({ mode: 'create' }) }}>{tt('keys.add')}</button>
       </div>
       {notice !== null && <div className={css.banner} data-kind="ok">{notice}</div>}
@@ -401,6 +533,13 @@ export function KeysTab({ api, confirmAction }: KeysTabProps) {
           api={api}
           onClose={() => { setTrustDialogOpen(false) }}
           onSaved={() => { setTrustDialogOpen(false); void load() }}
+        />
+      )}
+      {deployDialogOpen && (
+        <GenerateDeployDialog
+          api={api}
+          onClose={() => { setDeployDialogOpen(false) }}
+          onDeployed={() => { void load() }}
         />
       )}
     </div>

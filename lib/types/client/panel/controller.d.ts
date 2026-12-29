@@ -5,7 +5,7 @@
  */
 import type { TerminalConnection } from '../api.ts';
 import type { TunnelInfo } from '../../protocol.ts';
-export type SshTab = 'hosts' | 'keys' | 'terminal' | 'transfer' | 'tunnels' | 'cluster';
+export type SshTab = 'hosts' | 'keys' | 'terminal' | 'transfer' | 'tunnels' | 'cluster' | 'backup';
 export declare const SSH_PANEL_ID = "ssh";
 export type TerminalTabStatus = 'connecting'
 /** The host reported a session id; the shell is live. */

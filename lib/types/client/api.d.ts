@@ -1,4 +1,4 @@
-import { type ClusterResult, type ExecResult, type HostPayload, type ImportResult, type KnownHostEntry, type RemoteDirEntry, type SshKeyPayload, type SshKeySummary, type SshPanelHostSummary, type TestResult, type TransferProgress, type TunnelInfo } from '../protocol.ts';
+import { type BackupConflictStrategy, type BackupExportOptions, type BackupImportResult, type BackupPreviewResult, type ClusterResult, type ExecResult, type HostPayload, type ImportResult, type KeyGenerateDeployPayload, type KeyGenerateDeployResult, type KnownHostEntry, type RemoteDirEntry, type SshKeyPayload, type SshKeySummary, type SshPanelHostSummary, type TestResult, type TransferProgress, type TunnelInfo } from '../protocol.ts';
 export declare class SshApiError extends Error {
     readonly code?: string;
     readonly details?: unknown;
@@ -37,6 +37,17 @@ export declare class SshApi {
     updateKey(id: string, patch: SshKeyPayload): Promise<SshKeySummary>;
     deleteKey(id: string): Promise<void>;
     listKnownHosts(): Promise<KnownHostEntry[]>;
+    generateAndDeployKey(payload: KeyGenerateDeployPayload): Promise<KeyGenerateDeployResult>;
+    exportBackup(options: BackupExportOptions): Promise<{
+        blob: Blob;
+        filename: string;
+    }>;
+    previewBackup(backup: unknown, passphrase?: string): Promise<BackupPreviewResult>;
+    importBackup(backup: unknown, options: {
+        passphrase?: string;
+        strategy?: BackupConflictStrategy;
+        overwriteKnownHosts?: boolean;
+    }): Promise<BackupImportResult>;
     approveKnownHost(hostKey: string, fingerprint?: string): Promise<KnownHostEntry>;
     trustKnownHost(params: {
         host: string;

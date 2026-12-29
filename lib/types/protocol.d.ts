@@ -252,7 +252,11 @@ export declare const SSH_API_BASE: "/api/dsh-ssh";
 export declare const SSH_API: {
     readonly hosts: string;
     readonly keys: string;
+    readonly keyGenerateDeploy: string;
     readonly knownHosts: string;
+    readonly backupExport: string;
+    readonly backupPreview: string;
+    readonly backupImport: string;
     readonly importSshConfig: string;
     readonly test: string;
     readonly exec: string;
@@ -263,6 +267,102 @@ export declare const SSH_API: {
     readonly tunnel: string;
     readonly terminal: string;
 };
+export interface BackupExportOptions {
+    includeHosts?: boolean;
+    includeKeys?: boolean;
+    includeSecrets?: boolean;
+    bundlePathKeys?: boolean;
+    includeKnownHosts?: boolean;
+    passphrase?: string;
+    format?: 'backup' | 'ssh-config';
+}
+export type BackupConflictStrategy = 'skip' | 'overwrite' | 'rename';
+export interface BackupEncryptedBlob {
+    kdf: 'scrypt';
+    salt: string;
+    iv: string;
+    tag: string;
+    ciphertext: string;
+    n: number;
+    r: number;
+    p: number;
+}
+export interface BackupFileV1 {
+    format: 'dsh-ssh-backup';
+    version: 1;
+    exportedAt: string;
+    encrypted: boolean;
+    included: {
+        hosts: boolean;
+        keys: boolean;
+        secrets: boolean;
+        knownHosts: boolean;
+    };
+    hosts?: SshHostEntry[];
+    keys?: SshKeyEntry[];
+    knownHosts?: KnownHostEntry[];
+    secrets?: BackupEncryptedBlob;
+}
+export interface BackupPreviewItem {
+    id: string;
+    label: string;
+    conflict: boolean;
+    detail?: string;
+}
+export interface BackupPreviewResult {
+    encrypted: boolean;
+    needsPassphrase: boolean;
+    included: BackupFileV1['included'];
+    exportedAt: string;
+    hosts: BackupPreviewItem[];
+    keys: BackupPreviewItem[];
+    knownHosts: Array<BackupPreviewItem & {
+        mismatch?: boolean;
+    }>;
+    warnings: string[];
+}
+export interface BackupImportResult {
+    ok: true;
+    backupPath?: string;
+    hosts: {
+        added: number;
+        overwritten: number;
+        renamed: number;
+        skipped: number;
+    };
+    keys: {
+        added: number;
+        overwritten: number;
+        renamed: number;
+        skipped: number;
+    };
+    knownHosts: {
+        added: number;
+        overwritten: number;
+        skipped: number;
+        mismatchBlocked: number;
+    };
+    affectedAliases: string[];
+}
+export interface KeyGenerateDeployPayload {
+    alias: string;
+    name?: string;
+    comment?: string;
+    passphrase?: string;
+    switchHostAuth?: boolean;
+}
+export interface KeyGenerateDeployResult {
+    ok: true;
+    key: SshKeySummary;
+    alias: string;
+    publicKey: string;
+    fingerprint: string;
+    /** Returned ONCE in this response only; never persisted in plaintext or re-served. */
+    privateKey: string;
+    filename: string;
+    switchedHostAuth: boolean;
+    alreadyAuthorized: boolean;
+}
 export type TransferStreamLine = {
     type: 'progress';
     progress: TransferProgress;

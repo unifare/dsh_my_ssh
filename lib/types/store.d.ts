@@ -1,5 +1,5 @@
 /** Atomically persist host entries in `$DSH_HOME/dsh-ssh.json` with every secret encrypted by the system-keychain vault. */
-import type { HostPayload, ImportResult, SshHostEntry, SshHostSummary, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from './protocol.ts';
+import type { HostPayload, ImportResult, SshHostEntry, SshHostSummary, SshKeyEntry, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from './protocol.ts';
 import { type SecretEnvelope, type SecretVault } from './secret-vault.ts';
 export declare function storePath(): string;
 export declare function sshConfigPath(): string;
@@ -42,6 +42,10 @@ export declare class HostStore {
     updateKey(id: string, patch: SshKeyPayload): SshKeySummary;
     /** Delete only the managed reference; host auth.keyPath values remain untouched. */
     deleteKey(id: string): void;
+    /** Return all decrypted managed keys (for backup export only). */
+    listKeysWithSecrets(): SshKeyEntry[];
+    /** Write a timestamped mode-0600 backup copy before destructive imports. */
+    createLocalBackup(): string | undefined;
     /** Resolve a transient managed-key selection into the host's runtime key material. */
     resolveManagedKey<T extends HostPayload | Partial<HostPayload>>(payload: T): T;
     private summarizeKey;

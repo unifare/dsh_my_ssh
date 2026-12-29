@@ -8,6 +8,7 @@ import type { SshApi } from '../api.ts'
 import type { PanelController, SshTab } from './controller.ts'
 import { tt, type TerminalFontSource } from './helpers.ts'
 import { ClusterTab } from './ClusterTab.tsx'
+import { BackupTab } from './BackupTab.tsx'
 import { HostsTab } from './HostsTab.tsx'
 import { KeysTab } from './KeysTab.tsx'
 import { TerminalTab } from './TerminalTab.tsx'
@@ -31,6 +32,7 @@ const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
   { id: 'transfer', label: () => tt('tab.transfer') },
   { id: 'tunnels', label: () => tt('tab.tunnels') },
   { id: 'cluster', label: () => tt('tab.cluster') },
+  { id: 'backup', label: () => tt('tab.backup') },
 ]
 
 export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog }: SshPanelProps) {
@@ -73,6 +75,7 @@ export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog 
           <TunnelsTab api={api} active={panelOpen} onTunnelsChange={list => { controller.setActiveTunnels(list) }} />
         )}
         {activeTab === 'cluster' && <ClusterTab api={api} />}
+        {activeTab === 'backup' && <BackupTab api={api} />}
       </div>
     </div>
   )

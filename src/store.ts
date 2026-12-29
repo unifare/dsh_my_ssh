@@ -524,6 +524,21 @@ export class HostStore {
     this.save(nextFile)
   }
 
+  /** Return all decrypted managed keys (for backup export only). */
+  listKeysWithSecrets(): SshKeyEntry[] {
+    return [...(this.load().keys ?? [])]
+  }
+
+  /** Write a timestamped mode-0600 backup copy before destructive imports. */
+  createLocalBackup(): string | undefined {
+    if (!existsSync(this.path)) return undefined
+    const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-')
+    const target = `${this.path}.bak-${stamp}`
+    const data = readFileSync(this.path)
+    writeFileSync(target, data, { mode: 0o600 })
+    return target
+  }
+
   /** Resolve a transient managed-key selection into the host's runtime key material. */
   resolveManagedKey<T extends HostPayload | Partial<HostPayload>>(payload: T): T {
     if (payload.managedKeyId === undefined) return payload
