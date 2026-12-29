@@ -1,7 +1,7 @@
 export const zh = {
-  'entry.label': 'SSH',
+  'entry.label': '我的SSH终端',
   'activity.title': 'SSH 连接',
-  'panel.title': '远程 SSH',
+  'panel.title': '我的SSH终端',
   'panel.backToConversation': '返回会话',
   'tab.hosts': '主机',
   'tab.keys': '密钥',
@@ -227,9 +227,9 @@ export const zh = {
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
-  'entry.label': 'SSH',
+  'entry.label': 'My SSH Terminal',
   'activity.title': 'SSH',
-  'panel.title': 'Remote SSH',
+  'panel.title': 'My SSH Terminal',
   'panel.backToConversation': 'Back to chat',
   'tab.hosts': 'Hosts',
   'tab.keys': 'Keys',
