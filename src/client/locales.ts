@@ -1,5 +1,5 @@
 export const zh = {
-  'entry.label': '我的SSH终端',
+  'entry.label': 'SSH终端',
   'activity.title': 'SSH 连接',
   'panel.title': '我的SSH终端',
   'panel.backToConversation': '返回会话',

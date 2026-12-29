@@ -1,5 +1,5 @@
 export declare const zh: {
-    readonly 'entry.label': "我的SSH终端";
+    readonly 'entry.label': "SSH终端";
     readonly 'activity.title': "SSH 连接";
     readonly 'panel.title': "我的SSH终端";
     readonly 'panel.backToConversation': "返回会话";
