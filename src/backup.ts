@@ -170,7 +170,11 @@ export function buildBackup(
       }
       if (Object.keys(s).length > 0) secretPayload.hostSecrets[host.alias] = s
     }
-    return stripHostSecrets(host)
+    const stripped = stripHostSecrets(host)
+    if (bundlePathKeys && secretPayload.hostSecrets[host.alias]?.privateKey) {
+      delete stripped.auth.keyPath
+    }
+    return stripped
   })
 
   const exportedKeys: SshKeyEntry[] = rawKeys.map((key) => {
@@ -190,6 +194,7 @@ export function buildBackup(
     const stripped = stripKeySecrets(key)
     if (bundlePathKeys && secretPayload.keySecrets[key.id]?.privateKey) {
       stripped.source = 'inline'
+      delete stripped.path
     }
     return stripped
   })
@@ -347,6 +352,8 @@ export function importBackup(
 
   // Map old managed key ids -> new local managed key ids so hosts keep pointing at the right key.
   const keyIdMap = new Map<string, string>()
+  // Track inline key material so hosts referencing a bundled managed key get resolved immediately without stale keyPath.
+  const inlineKeyMaterial = new Map<string, { privateKey: string; passphrase?: string }>()
 
   if (backup.keys && backup.keys.length > 0) {
     const currentKeys = store.listKeys()
@@ -378,6 +385,7 @@ export function importBackup(
             note: item.note,
           })
           keyIdMap.set(item.id, updated.id)
+          if (source === 'inline' && privateKey) inlineKeyMaterial.set(updated.id, { privateKey, passphrase })
           keyResult.overwritten += 1
           continue
         }
@@ -392,6 +400,7 @@ export function importBackup(
           note: item.note,
         })
         keyIdMap.set(item.id, created.id)
+        if (source === 'inline' && privateKey) inlineKeyMaterial.set(created.id, { privateKey, passphrase })
         keyResult.renamed += 1
         continue
       }
@@ -404,7 +413,15 @@ export function importBackup(
         note: item.note,
       })
       keyIdMap.set(item.id, created.id)
+      if (source === 'inline' && privateKey) inlineKeyMaterial.set(created.id, { privateKey, passphrase })
       keyResult.added += 1
+    }
+  }
+
+  // Also include existing local inline managed keys so hosts referencing them during skip-strategy stay valid.
+  for (const localKey of store.listKeysWithSecrets()) {
+    if (localKey.source === 'inline' && localKey.privateKey && !inlineKeyMaterial.has(localKey.id)) {
+      inlineKeyMaterial.set(localKey.id, { privateKey: localKey.privateKey, passphrase: localKey.passphrase })
     }
   }
 
@@ -413,11 +430,15 @@ export function importBackup(
     for (const h of backup.hosts) {
       const secret = decrypted?.hostSecrets[h.alias]
       const mappedManagedKeyId = h.auth.managedKeyId ? (keyIdMap.get(h.auth.managedKeyId) ?? h.auth.managedKeyId) : undefined
+      const managedInline = mappedManagedKeyId ? inlineKeyMaterial.get(mappedManagedKeyId) : undefined
+      const resolvedPrivateKey = h.auth.kind === 'key' ? (secret?.privateKey ?? managedInline?.privateKey) : undefined
+      const resolvedPassphrase = h.auth.kind === 'key' ? (secret?.passphrase ?? managedInline?.passphrase) : undefined
       const auth = {
         kind: h.auth.kind,
-        ...(h.auth.kind === 'key' && h.auth.keyPath ? { keyPath: h.auth.keyPath } : {}),
-        ...(h.auth.kind === 'key' && secret?.privateKey ? { privateKey: secret.privateKey } : {}),
-        ...(h.auth.kind === 'key' && secret?.passphrase ? { passphrase: secret.passphrase } : {}),
+        // Drop stale machine-specific keyPath whenever inline privateKey material is present.
+        ...(h.auth.kind === 'key' && !resolvedPrivateKey && h.auth.keyPath ? { keyPath: h.auth.keyPath } : {}),
+        ...(h.auth.kind === 'key' && resolvedPrivateKey ? { privateKey: resolvedPrivateKey } : {}),
+        ...(h.auth.kind === 'key' && resolvedPassphrase ? { passphrase: resolvedPassphrase } : {}),
         ...(h.auth.kind === 'key' && mappedManagedKeyId ? { managedKeyId: mappedManagedKeyId } : {}),
         ...(h.auth.kind === 'password' && secret?.password ? { password: secret.password } : {}),
         ...(h.auth.kind === 'agent' && h.auth.agentPath ? { agentPath: h.auth.agentPath } : {}),
